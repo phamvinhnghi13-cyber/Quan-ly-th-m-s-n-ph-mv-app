@@ -1,0 +1,75 @@
+name: Build Signed APK
+
+on: [push, workflow_dispatch]
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Prepare www and Capacitor
+        run: |
+          mkdir -p www assets
+          if [ ! -f "www/index.html" ] && [ -f "index.html" ]; then
+            cp index.html www/index.html
+          fi
+          if [ ! -f "www/manifest.json" ] && [ -f "manifest.json" ]; then
+            cp manifest.json www/manifest.json
+          fi
+          if [ ! -f "www/icon-512.png" ] && [ -f "icon.png" ]; then
+            cp icon.png www/icon-512.png
+            cp icon.png www/icon-192.png
+          fi
+          if [ ! -f "assets/icon.png" ] && [ -f "www/icon-512.png" ]; then
+            cp www/icon-512.png assets/icon.png
+          fi
+          if [ ! -f "assets/icon.png" ] && [ -f "icon.png" ]; then
+            cp icon.png assets/icon.png
+          fi
+          npm install
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+          npx cap sync android
+
+      - name: Set Icon and App Name
+        run: |
+          if [ -f "assets/icon.png" ]; then
+            for dir in android/app/src/main/res/mipmap-*; do
+              if [ -d "$dir" ]; then
+                cp assets/icon.png "$dir/ic_launcher.png"
+                cp assets/icon.png "$dir/ic_launcher_round.png"
+                cp assets/icon.png "$dir/ic_launcher_foreground.png"
+              fi
+            done
+            rm -rf android/app/src/main/res/mipmap-anydpi-v26
+          fi
+          if [ -f "android/app/src/main/res/values/strings.xml" ]; then
+            sed -i 's|<string name="app_name">.*</string>|<string name="app_name">Quản lý &amp; thêm sản phẩm</string>|g' android/app/src/main/res/values/strings.xml
+            sed -i 's|<string name="title_activity_main">.*</string>|<string name="title_activity_main">Quản lý &amp; thêm sản phẩm</string>|g' android/app/src/main/res/values/strings.xml
+          fi
+
+      - name: Build and Sign APK
+        run: |
+          keytool -genkeypair -v -keystore ptm-release.keystore -alias ptm_key -keyalg RSA -keysize 2048 -validity 10000 -storepass PinThapMuoi2026 -keypass PinThapMuoi2026 -dname "CN=Mr. Nghi, OU=Pin Thap Muoi, O=Pin Thap Muoi, L=Thap Muoi, S=Dong Thap, C=VN"
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
+          "$BUILD_TOOLS/zipalign" -v -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app/build/outputs/apk/release/app-aligned.apk
+          "$BUILD_TOOLS/apksigner" sign --ks ../ptm-release.keystore --ks-key-alias ptm_key --ks-pass pass:PinThapMuoi2026 --key-pass pass:PinThapMuoi2026 --out app/build/outputs/apk/release/Quan-Ly-Them-San-Pham.apk app/build/outputs/apk/release/app-aligned.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Quan-Ly-Them-San-Pham-Signed-APK
+          path: android/app/build/outputs/apk/release/Quan-Ly-Them-San-Pham.apk
